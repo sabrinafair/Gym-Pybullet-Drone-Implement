@@ -2,7 +2,7 @@
 TODOs.md
 examples/debug.py
 examples/test.py
-
+gym_pybullet_drones/examples/tensorboard/
 # NumPy saves and videos
 results/
 tmp/

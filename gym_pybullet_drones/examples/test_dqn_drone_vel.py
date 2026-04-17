@@ -16,7 +16,9 @@ while True:
     # print("pos:", obs[0][0:3])
 
     obs, reward, terminated, truncated, info = env.step(action)
-
-    # print("action:", action)
-    print("obs:", obs)
+    print("obs:", obs[0][:3])
+    print("action:", action)
+    print("reward:", reward)
+    print("done:", terminated)
+    print("------")
     time.sleep(1/240)
