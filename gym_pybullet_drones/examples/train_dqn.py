@@ -22,9 +22,7 @@ NUM_DRONES = 1
 
 INIT_XYZS = np.array([[i, 0, 0.2] for i in range(NUM_DRONES)])
 
-# TARGET_POS = np.array([0.5, 0.5, 1.0])
 HORIZON = 0.3
-# TARGET_POS = cur_pos + get_velocity() * horizon
 CTRL_FREQ = 48
 
 MAX_STEPS = 500
@@ -55,14 +53,14 @@ class DQNVelocityEnv(CtrlAviary):
     def __init__(self, gui=False):
         # bounds for random goal
         self.target_id = None
-        self.goal_min = np.array([-2, -2, 0.5])
-        self.goal_max = np.array([2, 2, 2])
+        self.goal_min = np.array([-0.6, -0.6, 0.7])
+        self.goal_max = np.array([0.6, 0.6, 1.2])
         self.goal = None
 
         # distance threshold for success
-        self.goal_threshold = 0.75
+        self.goal_threshold = 0.2
 
-                # random goal each episode
+        # random goal each episode
         self.goal = np.random.uniform(
             self.goal_min,
             self.goal_max
@@ -89,66 +87,16 @@ class DQNVelocityEnv(CtrlAviary):
         for _ in range(NUM_DRONES)
         ]
 
-        obs_lower_bound = np.array([
-            [-np.inf, -np.inf, 0.,     # XYZ
-            -1., -1., -1., -1.,       # quaternion
-            -np.pi, -np.pi, -np.pi,  # rpy
-            -np.inf, -np.inf, -np.inf,  # velocity
-            -np.inf, -np.inf, -np.inf,  # angular vel
-            0., 0., 0., 0.,          # motor RPMs
-            -np.inf, -np.inf, -np.inf  # 🔥 goal XYZ
-            ]
-            for _ in range(self.NUM_DRONES)
-        ])
 
-        obs_upper_bound = np.array([
-            [np.inf, np.inf, np.inf,
-            1., 1., 1., 1.,
-            np.pi, np.pi, np.pi,
-            np.inf, np.inf, np.inf,
-            np.inf, np.inf, np.inf,
-            self.MAX_RPM, self.MAX_RPM, self.MAX_RPM, self.MAX_RPM,
-            np.inf, np.inf, np.inf  # 🔥 goal XYZ
-            ]
-            for _ in range(self.NUM_DRONES)
-        ])
-
-        self.observation_space = spaces.Box(low=obs_lower_bound, high=obs_upper_bound, dtype=np.float32)
-
+        self.observation_space = spaces.Box(
+            low=-np.inf, high=np.inf, shape=(9,), dtype=np.float32
+        )
         obs, info = self.reset()
 
         # self.state = obs[0]
-        self.state = obs[:, :20][0] #0 is to get the first drone, update when implementing multidrone
+        self.state = self._getDroneStateVector(0) #0 is to get the first drone, update when implementing multidrone
 
 
-    # def _observationSpace(self):
-
-    #     obs_lower_bound = np.array([
-    #         [-np.inf, -np.inf, 0.,     # XYZ
-    #         -1., -1., -1., -1.,       # quaternion
-    #         -np.pi, -np.pi, -np.pi,  # rpy
-    #         -np.inf, -np.inf, -np.inf,  # velocity
-    #         -np.inf, -np.inf, -np.inf,  # angular vel
-    #         0., 0., 0., 0.,          # motor RPMs
-    #         -np.inf, -np.inf, -np.inf  # 🔥 goal XYZ
-    #         ]
-    #         for _ in range(self.NUM_DRONES)
-    #     ])
-
-    #     obs_upper_bound = np.array([
-    #         [np.inf, np.inf, np.inf,
-    #         1., 1., 1., 1.,
-    #         np.pi, np.pi, np.pi,
-    #         np.inf, np.inf, np.inf,
-    #         np.inf, np.inf, np.inf,
-    #         self.MAX_RPM, self.MAX_RPM, self.MAX_RPM, self.MAX_RPM,
-    #         np.inf, np.inf, np.inf  # 🔥 goal XYZ
-    #         ]
-    #         for _ in range(self.NUM_DRONES)
-    #     ])
-
-    #     return spaces.Box(low=obs_lower_bound, high=obs_upper_bound, dtype=np.float32)
-    
     def update_target_visual(self):
         # Remove old target if it exists
         # if self.target_id is not None:
@@ -170,14 +118,10 @@ class DQNVelocityEnv(CtrlAviary):
 
     def step(self, action):
         self.step_count += 1
-        # controllers = [
-        # DSLPIDControl(drone_model=DroneModel.CF2X)
-        # for _ in range(NUM_DRONES)
-        # ]
+
         vx, vy, vz, yaw = 0, 0, 0, 0
         action_rpm = np.zeros((1, 4))
         
-
 
         if action == 0:
             vz = self.speed     # up
@@ -202,20 +146,14 @@ class DQNVelocityEnv(CtrlAviary):
 
         vel_action = np.array([vx, vy, vz])
 
-        state = self.state
+        state = self._getDroneStateVector(0)
 
         cur_pos = state[0:3]
         cur_quat = state[3:7]
         cur_vel = state[10:13]
         cur_ang_vel = state[13:16]
-        # print("cur_pos:")
-        # print(cur_pos)
-        # print("vel_action:")
-        # print(vel_action)
-        # print("HORIZON:")
-        # print(HORIZON)
-        TARGET_POS = cur_pos + vel_action * HORIZON
-        
+
+        TARGET_POS = cur_pos + vel_action * HORIZON #to only move a small amount each step as to keep steady  
 
         rpm, pos_e, yaw_e = self.controllers[0].computeControl(
             control_timestep=1/CTRL_FREQ,
@@ -230,45 +168,29 @@ class DQNVelocityEnv(CtrlAviary):
         # vel_action = np.array([vx, vy, vz, yaw])
 
         obs, reward, terminated, truncated, info = super().step(action_rpm)
-        # self.state = obs[0]
-        self.state = obs[:, :20][0]
+        self.state = self._getDroneStateVector(0)
+
+        #REWARD
+        pos = self.state[0:3]
+        vel = self.state[10:13]
+
+        distance = np.linalg.norm(pos - self.goal) #TODO: 2norm abs val of distance...should always be positive, abs
+        progress = self.prev_distance - distance
+        reward = 5.0 * progress - 0.2 * distance - 0.05
+
+        # update for next step
+        self.prev_distance = distance
+
+        # bonus for reaching goal
+        if distance < self.goal_threshold:
+            reward += 50
+
+
+        #OBS
+        obs = np.hstack([pos, vel, self.goal - pos])
 
         return obs, reward, terminated, truncated, info
-    
-    # def reset(self, seed=None, options=None):
 
-    #     # random starting position around hover point
-    #     # self.INIT_XYZS = np.array([[ 
-    #     #     np.random.uniform(-0.2,0.2),
-    #     #     np.random.uniform(-0.2,0.2),
-    #     #     np.random.uniform(0.8,1.2)
-    #     # ]])
-
-    #     return super().reset(seed=seed)
-
-    # def _isDone(self):
-    #     # Custom logic here
-    #     if <condition_met>:
-    #         return True
-    #     return False
-    def _computeObs(self):
-
-        obs = super()._computeObs()
-
-        # added goal to obs so:
-        # drone_states = obs[:, :20]   # (N, 20)
-        # goals = obs[:, 20:]          # (N, 3)
-        
-        # append goal to each drone's observation
-        goal_obs = np.tile(self.goal, (self.NUM_DRONES, 1))
-        # print("goal_obs")
-        # print(goal_obs)
-        # print("np.hstack([obs, goal_obs])")
-        # print(np.hstack([obs, goal_obs]))
-        # print("obs")
-        # print(obs)
-        return np.hstack([obs, goal_obs])
-        # return obs
 
     def _computeTerminated(self):
 
@@ -278,63 +200,12 @@ class DQNVelocityEnv(CtrlAviary):
         distance = np.linalg.norm(pos - self.goal)
 
         if distance < self.goal_threshold:
-            # print("Goal reached!")
             return True
         
         if self.step_count >= MAX_STEPS:
             return True
 
         return False
-    
-    def _computeReward(self):
-        """
-        Overrides the reward function to implement custom logic.
-        """
-        # # Example: Calculate current state errors
-        # state = self._getDroneStateVector(0)
-        # # # Custom logic here (e.g., penalties, bonuses)
-        # reward = -1.0 * np.linalg.norm(np.array([0, 0, 1]) - state[0:3]) # Example: distance to target
-        # return reward
-        # state = self._getDroneStateVector(0)
-        # pos = state[0:3]
-
-        # distance = np.linalg.norm(pos - self.goal)
-
-        # reward = -distance
-
-        # if distance < self.goal_threshold:
-        #     reward += 100   # big reward for success
-
-        state = self._getDroneStateVector(0)
-        pos = state[0:3]
-
-        distance = np.linalg.norm(pos - self.goal)
-        # print("distance")
-        # print(distance)
-
-        # reward = improvement (this is KEY)
-        reward = 10*(self.prev_distance - distance)
-        # reward = -1 * distance
-        reward -= 0.1
-
-        # reward -= 0.1 * distance
-        # update for next step
-        self.prev_distance = distance
-        # bonus for reaching goal
-        if distance < self.goal_threshold:
-            reward += 200
-
-        return reward
-    
-    # def _computeReward(self, state):
-
-    #     pos = state[0:3]
-
-    #     distance = np.linalg.norm(pos - self.goal)
-
-    #     reward = -distance
-
-    #     return reward
     
     def reset(self, seed=None, options=None):
         self.step_count = 0
@@ -345,10 +216,15 @@ class DQNVelocityEnv(CtrlAviary):
             self.goal_min,
             self.goal_max
         )
-        pos = self._getDroneStateVector(0)[0:3]
+        
+        currState = self._getDroneStateVector(0)
+        pos = currState[0:3]
+        vel = currState[10:13]
+
+        obs = np.hstack([pos, vel, self.goal - pos])
+
         self.prev_distance = np.linalg.norm(pos - self.goal)
         self.update_target_visual()
-        # print("New Goal:", self.goal)
 
         return obs, info
 
@@ -366,18 +242,17 @@ if __name__ == "__main__":
     model = DQN(
         "MlpPolicy",
         env,
-        learning_rate=1e-4,
-        buffer_size=100000,
-        learning_starts=10000,
-        batch_size=64,
-        gamma=0.99,
-        exploration_fraction=0.5,      # 🔥 explore longer
-        exploration_initial_eps=1.0,   # full random start
-        exploration_final_eps=0.4,     # more randomness at end
+        learning_rate=1e-4, #how fast the network updates its weights each step
+        buffer_size=100000, #number of past experiences stored for replay
+        learning_starts=5000, #number of steps before training begins (fill buffer first)
+        batch_size=64, #number of samples used per training update
+        gamma=0.99, #how much future rewards are valued vs immediate reward
+        exploration_fraction=0.3, #fraction of training over which exploration decays, exploy longer
+        exploration_initial_eps=1.0, # full random start, starting probability of taking random actions
+        exploration_final_eps=0.05, # some randomness at end, final (minimum) probability of random actions
         verbose=1,
         tensorboard_log="./tensorboard/"
     )
-    # model.learn(total_timesteps=500000, progress_bar=True)
     model.learn(
     total_timesteps=200000,
     progress_bar=True,

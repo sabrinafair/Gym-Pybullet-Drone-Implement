@@ -6,19 +6,24 @@ from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from gym_pybullet_drones.utils.enums import DroneModel
 import pybullet as p
-SPEED = 0.5
-MAX_STEPS = 50000
-THRESHOLD_GOAL = 0.75
+
+#CONSTANTS
+SPEED = 0.5             #for velocity
+MAX_STEPS = 4000
+THRESHOLD_GOAL = 0.1   #for distance to target
 GUI = True
+TARGET_DISTANCE = 2
+HORIZON = 0.3
+CTRL_FREQ = 48
 
 class DroneVelEnv(gym.Env):
     metadata = {"render_modes": ["human"]}
 
-    def __init__(self):
+    def __init__(self, gui=GUI):
         super().__init__()
 
         self.drone_model = DroneModel.CF2X
-        self.env = CtrlAviary(drone_model=self.drone_model, num_drones=1, gui=GUI)
+        self.env = CtrlAviary(drone_model=self.drone_model, num_drones=1, gui=gui)
         self.ctrl = DSLPIDControl(drone_model=self.drone_model)
         self.speed = SPEED
         self.threshold_goal = THRESHOLD_GOAL
@@ -27,7 +32,7 @@ class DroneVelEnv(gym.Env):
 
         # DQN needs DISCRETE actions
         self.vel_table = np.array([
-            [ 0.0,  0.0,  0.0],   # hover
+            [ 0.0,  0.0,  0.0],          # hover
             [ self.speed,  0.0,  0.0],   # +x
             [-self.speed,  0.0,  0.0],   # -x
             [ 0.0,  self.speed,  0.0],   # +y
@@ -36,16 +41,11 @@ class DroneVelEnv(gym.Env):
             [ 0.0,  0.0, -self.speed],   # -z
         ], dtype=np.float32)
         self.action_space = spaces.Discrete(len(self.vel_table))
-        print("action space")
-        print(self.action_space)
 
         # keep this simple first; adjust size to match your obs
         self.observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(15,), dtype=np.float32
         )
-
-        print("observation_space")
-        print(self.observation_space)
 
         self.target_pos = np.array([0.0, 0.0, 1.0], dtype=np.float32)
 
@@ -62,8 +62,8 @@ class DroneVelEnv(gym.Env):
 
         # sample target (keep z positive)
         self.target_pos = np.array([
-            np.random.uniform(-1, 1),
-            np.random.uniform(-1, 1),
+            np.random.uniform(-TARGET_DISTANCE, TARGET_DISTANCE),
+            np.random.uniform(-TARGET_DISTANCE, TARGET_DISTANCE),
             np.random.uniform(0.5, 1.5)
         ], dtype=np.float32)
 
@@ -72,6 +72,7 @@ class DroneVelEnv(gym.Env):
         return self._get_obs(obs), {}
 
     def step(self, action):
+        self.step_count += 1
         vel_action = self.vel_table[action]
 
         obs = self.env._getDroneStateVector(0)  # current state of drone 0
@@ -80,16 +81,25 @@ class DroneVelEnv(gym.Env):
         cur_quat = obs[3:7]
         cur_vel = obs[10:13]
         cur_ang_vel = obs[13:16]
-
+        print("cur_pos:")
+        print(cur_pos)
+        print("vel_action:")
+        print(vel_action)
+        print("HORIZON:")
+        print(HORIZON)
+        TARGET_POS = cur_pos + vel_action * HORIZON
+        print("TARGET_POS:")
+        print(TARGET_POS)
         rpm, _, _ = self.ctrl.computeControl(
-            control_timestep=self.env.CTRL_TIMESTEP,
+            control_timestep=1/CTRL_FREQ,
+            # control_timestep=self.env.CTRL_TIMESTEP,
             cur_pos=cur_pos,
             cur_quat=cur_quat,
             cur_vel=cur_vel,
             cur_ang_vel=cur_ang_vel,
-            target_pos=self.target_pos,          # keep altitude/position roughly stable
-            target_rpy=np.zeros(3),
-            target_vel=vel_action,
+            target_pos=TARGET_POS,          # keep altitude/position roughly stable
+            # target_rpy=np.zeros(3),
+            # target_vel=vel_action,
         )
 
         action_rpm = np.zeros((1, 4), dtype=np.float32)
@@ -98,15 +108,20 @@ class DroneVelEnv(gym.Env):
         next_obs, reward, terminated, truncated, info = self.env.step(action_rpm)
         next_obs = self._get_obs(next_obs)
 
-        # ✅ ADD REWARD HERE
+        # ADD REWARD HERE
         dist = np.linalg.norm(cur_pos - self.target_pos)
-        reward = -dist - 0.05*np.linalg.norm(cur_vel)
+        reward = -dist
 
         if dist < self.threshold_goal:
             terminated = True
         
         if self.step_count >= MAX_STEPS:
-            terminated = True
+            truncated = True
+
+        # info = {
+        #     "distance": float(dist),
+        #     "is_success": float(terminated),
+        # }
 
         return next_obs, reward, terminated, truncated, info
 
