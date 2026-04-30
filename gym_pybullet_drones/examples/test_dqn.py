@@ -5,7 +5,7 @@ from gym_pybullet_drones.examples.train_dqn import DQNVelocityEnv
 
 env = DQNVelocityEnv(gui=True)
 
-model = DQN.load("dqn_drone_velocity")
+model = DQN.load("../models/dqn_reward_shaping")
 
 obs, info = env.reset()
 
